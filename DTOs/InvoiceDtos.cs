@@ -57,6 +57,8 @@ namespace ProductsApi.DTOs
         public decimal? TotalProfit { get; set; }
         public string PaymentMethod { get; set; } = string.Empty;
         public string? CustomerName { get; set; }
+        public bool IsPaid { get; set; }
+        public DateTime? PaidAt { get; set; }
         public DateTime CreatedAt { get; set; }
         public List<InvoiceItemResponseDto> Items { get; set; } = new();
     }

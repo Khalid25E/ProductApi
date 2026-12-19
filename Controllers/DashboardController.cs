@@ -27,6 +27,8 @@ namespace ProductsApi.Controllers
             var todayStart = DateTime.UtcNow.Date;
             var tomorrowStart = todayStart.AddDays(1);
             var sevenDaysStart = todayStart.AddDays(-6);
+            var monthStart = new DateTime(todayStart.Year, todayStart.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+            var nextMonthStart = monthStart.AddMonths(1);
 
             // مبيعات اليوم
             var todayInvoices = await _context.Invoices
@@ -37,6 +39,31 @@ namespace ProductsApi.Controllers
             var todaySales = todayInvoices.Sum(i => i.Total);
             var todayProfit = todayInvoices.Sum(i => i.TotalProfit);
             var todayInvoicesCount = todayInvoices.Count;
+
+            // مصاريف اليوم وصافي الربح الحقيقي
+            var todayExpenses = await _context.Expenses
+                .Where(e => e.StoreId == storeId && e.ExpenseDate >= todayStart && e.ExpenseDate < tomorrowStart)
+                .SumAsync(e => (decimal?)e.Amount) ?? 0m;
+
+            var todayNetProfit = todayProfit - todayExpenses;
+
+            // الديون غير المسددة (الفواتير الآجلة غير المدفوعة)
+            var unpaidDebts = await _context.Invoices
+                .Where(i => i.StoreId == storeId && i.PaymentMethod == "Credit" && !i.IsPaid)
+                .Select(i => i.Total)
+                .ToListAsync();
+
+            var totalUnpaidDebts = unpaidDebts.Sum();
+            var unpaidDebtsCount = unpaidDebts.Count;
+
+            // مشتريات ومصاريف الشهر الحالي
+            var monthPurchasesTotal = await _context.Purchases
+                .Where(p => p.StoreId == storeId && p.CreatedAt >= monthStart && p.CreatedAt < nextMonthStart)
+                .SumAsync(p => (decimal?)p.TotalAmount) ?? 0m;
+
+            var monthExpensesTotal = await _context.Expenses
+                .Where(e => e.StoreId == storeId && e.ExpenseDate >= monthStart && e.ExpenseDate < nextMonthStart)
+                .SumAsync(e => (decimal?)e.Amount) ?? 0m;
 
             // المنتجات والمخزون المنخفض
             var totalProductsCount = await _context.Products
@@ -101,9 +128,15 @@ namespace ProductsApi.Controllers
             {
                 TodaySales = todaySales,
                 TodayProfit = todayProfit,
+                TodayExpenses = todayExpenses,
+                TodayNetProfit = todayNetProfit,
                 TodayInvoicesCount = todayInvoicesCount,
                 TotalProductsCount = totalProductsCount,
                 LowStockCount = lowStockCount,
+                TotalUnpaidDebts = totalUnpaidDebts,
+                UnpaidDebtsCount = unpaidDebtsCount,
+                MonthPurchasesTotal = monthPurchasesTotal,
+                MonthExpensesTotal = monthExpensesTotal,
                 LowStockProducts = lowStockProducts,
                 Last7DaysSales = last7DaysSales,
                 TopSellingProducts = topSellingProducts

@@ -1,9 +1,11 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using ProductsApi.Data;
 using ProductsApi.DTOs;
+using ProductsApi.Extensions;
 using ProductsApi.Models;
 using ProductsApi.Services;
 using System.IdentityModel.Tokens.Jwt;
@@ -66,7 +68,12 @@ namespace ProductsApi.Controllers
                 StoreId = store.Id,
                 IsActive = true,
                 IsEmailVerified = false,
-                EmailConfirmed = false
+                EmailConfirmed = false,
+                CanGiveDiscount = true,
+                CanSellOnCredit = true,
+                CanManageProducts = true,
+                CanViewCostAndProfit = true,
+                CanViewAllInvoices = true
             };
 
             var result = await _userManager.CreateAsync(user, dto.Password);
@@ -131,7 +138,8 @@ namespace ProductsApi.Controllers
                 session.role,
                 session.storeId,
                 session.storeName,
-                session.currency
+                session.currency,
+                session.permissions
             });
         }
 
@@ -275,6 +283,151 @@ namespace ProductsApi.Controllers
             return Ok(new { message = "تم إعادة تعيين كلمة المرور بنجاح." });
         }
 
+        [HttpPost("change-password")]
+        [Authorize]
+        public async Task<IActionResult> ChangePassword(ChangePasswordDto dto)
+        {
+            var userId = User.GetUserId();
+            var user = await _userManager.FindByIdAsync(userId);
+            if (user == null)
+            {
+                return NotFound(new { message = "المستخدم غير موجود." });
+            }
+
+            var result = await _userManager.ChangePasswordAsync(user, dto.CurrentPassword, dto.NewPassword);
+            if (!result.Succeeded)
+            {
+                return BadRequest(result.Errors);
+            }
+
+            return Ok(new { message = "تم تغيير كلمة المرور بنجاح." });
+        }
+
+        [HttpDelete("delete-account")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> DeleteAccount([FromBody] DeleteAccountDto dto)
+        {
+            var userId = User.GetUserId();
+            var storeId = User.GetStoreId();
+
+            var owner = await _userManager.FindByIdAsync(userId);
+            if (owner == null || owner.StoreId != storeId)
+            {
+                return NotFound(new { message = "المستخدم غير موجود." });
+            }
+
+            if (!await _userManager.CheckPasswordAsync(owner, dto.Password))
+            {
+                return BadRequest(new { message = "كلمة المرور غير صحيحة." });
+            }
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                // 1. حذف عناصر الفواتير ثم الفواتير
+                var storeInvoiceIds = await _context.Invoices
+                    .Where(i => i.StoreId == storeId)
+                    .Select(i => i.Id)
+                    .ToListAsync();
+
+                if (storeInvoiceIds.Count > 0)
+                {
+                    var invoiceItems = await _context.InvoiceItems
+                        .Where(ii => storeInvoiceIds.Contains(ii.InvoiceId))
+                        .ToListAsync();
+                    _context.InvoiceItems.RemoveRange(invoiceItems);
+
+                    var invoices = await _context.Invoices
+                        .Where(i => i.StoreId == storeId)
+                        .ToListAsync();
+                    _context.Invoices.RemoveRange(invoices);
+                }
+
+                // 2. حذف عناصر المشتريات ثم المشتريات
+                var storePurchaseIds = await _context.Purchases
+                    .Where(p => p.StoreId == storeId)
+                    .Select(p => p.Id)
+                    .ToListAsync();
+
+                if (storePurchaseIds.Count > 0)
+                {
+                    var purchaseItems = await _context.PurchaseItems
+                        .Where(pi => storePurchaseIds.Contains(pi.PurchaseId))
+                        .ToListAsync();
+                    _context.PurchaseItems.RemoveRange(purchaseItems);
+
+                    var purchases = await _context.Purchases
+                        .Where(p => p.StoreId == storeId)
+                        .ToListAsync();
+                    _context.Purchases.RemoveRange(purchases);
+                }
+
+                // 3. حذف المصاريف والمنتجات والأقسام
+                var expenses = await _context.Expenses
+                    .Where(e => e.StoreId == storeId)
+                    .ToListAsync();
+                _context.Expenses.RemoveRange(expenses);
+
+                var products = await _context.Products
+                    .Where(p => p.StoreId == storeId)
+                    .ToListAsync();
+                _context.Products.RemoveRange(products);
+
+                var categories = await _context.Categories
+                    .Where(c => c.StoreId == storeId)
+                    .ToListAsync();
+                _context.Categories.RemoveRange(categories);
+
+                // 4. حذف رموز OTP المرتبطة بمستخدمي المتجر
+                var storeUsers = await _userManager.Users
+                    .Where(u => u.StoreId == storeId)
+                    .ToListAsync();
+
+                var userEmails = storeUsers
+                    .Where(u => !string.IsNullOrWhiteSpace(u.Email))
+                    .Select(u => u.Email!.ToLower())
+                    .Distinct()
+                    .ToList();
+
+                if (userEmails.Count > 0)
+                {
+                    var otpCodes = await _context.OtpCodes
+                        .Where(o => userEmails.Contains(o.Email.ToLower()))
+                        .ToListAsync();
+                    _context.OtpCodes.RemoveRange(otpCodes);
+                }
+
+                await _context.SaveChangesAsync();
+
+                // 5. حذف جميع مستخدمي المتجر (البائعين + صاحب المتجر)
+                foreach (var storeUser in storeUsers)
+                {
+                    var deleteUserResult = await _userManager.DeleteAsync(storeUser);
+                    if (!deleteUserResult.Succeeded)
+                    {
+                        await transaction.RollbackAsync();
+                        return BadRequest(deleteUserResult.Errors);
+                    }
+                }
+
+                // 6. حذف سجل المتجر نفسه
+                var store = await _context.Stores.FindAsync(storeId);
+                if (store != null)
+                {
+                    _context.Stores.Remove(store);
+                    await _context.SaveChangesAsync();
+                }
+
+                await transaction.CommitAsync();
+                return Ok(new { message = "تم حذف الحساب وجميع بيانات المتجر نهائياً بنجاح." });
+            }
+            catch
+            {
+                await transaction.RollbackAsync();
+                throw;
+            }
+        }
+
         private async Task<(string code, bool emailSent)> GenerateAndSendOtpAsync(string email, string purpose)
         {
             var previousOtps = await _context.OtpCodes
@@ -356,7 +509,17 @@ namespace ProductsApi.Controllers
         {
             var roles = await _userManager.GetRolesAsync(user);
             var role = roles.FirstOrDefault() ?? "Cashier";
+            var isOwner = string.Equals(role, "Owner", StringComparison.OrdinalIgnoreCase);
             var store = await _context.Stores.FindAsync(user.StoreId);
+
+            var permissions = new StaffPermissionsDto
+            {
+                CanGiveDiscount = isOwner || user.CanGiveDiscount,
+                CanSellOnCredit = isOwner || user.CanSellOnCredit,
+                CanManageProducts = isOwner || user.CanManageProducts,
+                CanViewCostAndProfit = isOwner || user.CanViewCostAndProfit,
+                CanViewAllInvoices = isOwner || user.CanViewAllInvoices
+            };
 
             var claims = new List<Claim>
             {
@@ -392,7 +555,8 @@ namespace ProductsApi.Controllers
                 role = role,
                 storeId = user.StoreId,
                 storeName = store?.Name ?? "متجري",
-                currency = store?.Currency ?? "ر.ي"
+                currency = store?.Currency ?? "ر.ي",
+                permissions = permissions
             };
         }
 
@@ -415,6 +579,7 @@ namespace ProductsApi.Controllers
             public int storeId { get; set; }
             public string storeName { get; set; } = string.Empty;
             public string currency { get; set; } = string.Empty;
+            public StaffPermissionsDto permissions { get; set; } = new();
         }
     }
 }

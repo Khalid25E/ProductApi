@@ -16,6 +16,9 @@ namespace ProductsApi.Data
         public DbSet<Product> Products { get; set; }
         public DbSet<Invoice> Invoices { get; set; }
         public DbSet<InvoiceItem> InvoiceItems { get; set; }
+        public DbSet<Purchase> Purchases { get; set; }
+        public DbSet<PurchaseItem> PurchaseItems { get; set; }
+        public DbSet<Expense> Expenses { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
@@ -93,6 +96,42 @@ namespace ProductsApi.Data
                     .WithMany()
                     .HasForeignKey(ii => ii.ProductId)
                     .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            builder.Entity<Purchase>(entity =>
+            {
+                entity.Property(p => p.TotalAmount).HasColumnType("decimal(18,2)");
+
+                entity.HasOne(p => p.Store)
+                    .WithMany()
+                    .HasForeignKey(p => p.StoreId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<PurchaseItem>(entity =>
+            {
+                entity.Property(pi => pi.UnitCost).HasColumnType("decimal(18,2)");
+                entity.Property(pi => pi.LineTotal).HasColumnType("decimal(18,2)");
+
+                entity.HasOne(pi => pi.Purchase)
+                    .WithMany(p => p.Items)
+                    .HasForeignKey(pi => pi.PurchaseId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(pi => pi.Product)
+                    .WithMany()
+                    .HasForeignKey(pi => pi.ProductId)
+                    .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            builder.Entity<Expense>(entity =>
+            {
+                entity.Property(e => e.Amount).HasColumnType("decimal(18,2)");
+
+                entity.HasOne(e => e.Store)
+                    .WithMany()
+                    .HasForeignKey(e => e.StoreId)
+                    .OnDelete(DeleteBehavior.Restrict);
             });
         }
     }

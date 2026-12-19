@@ -29,9 +29,15 @@ namespace ProductsApi.DTOs
     {
         public decimal TodaySales { get; set; }
         public decimal TodayProfit { get; set; }
+        public decimal TodayExpenses { get; set; }
+        public decimal TodayNetProfit { get; set; }
         public int TodayInvoicesCount { get; set; }
         public int TotalProductsCount { get; set; }
         public int LowStockCount { get; set; }
+        public decimal TotalUnpaidDebts { get; set; }
+        public int UnpaidDebtsCount { get; set; }
+        public decimal MonthPurchasesTotal { get; set; }
+        public decimal MonthExpensesTotal { get; set; }
         public List<LowStockProductDto> LowStockProducts { get; set; } = new();
         public List<DailySalesDto> Last7DaysSales { get; set; } = new();
         public List<TopSellingProductDto> TopSellingProducts { get; set; } = new();

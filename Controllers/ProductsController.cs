@@ -25,7 +25,7 @@ namespace ProductsApi.Controllers
         public async Task<ActionResult<IEnumerable<ProductResponseDto>>> GetAll()
         {
             var storeId = User.GetStoreId();
-            var isOwner = User.IsOwner();
+            var canViewCost = await CanViewCostAndProfitAsync();
 
             var products = await _context.Products
                 .Include(p => p.Category)
@@ -33,7 +33,7 @@ namespace ProductsApi.Controllers
                 .OrderBy(p => p.Name)
                 .ToListAsync();
 
-            return Ok(products.Select(p => MapToDto(p, isOwner)).ToList());
+            return Ok(products.Select(p => MapToDto(p, canViewCost)).ToList());
         }
 
         // GET: api/Products/5
@@ -41,7 +41,7 @@ namespace ProductsApi.Controllers
         public async Task<ActionResult<ProductResponseDto>> GetById(int id)
         {
             var storeId = User.GetStoreId();
-            var isOwner = User.IsOwner();
+            var canViewCost = await CanViewCostAndProfitAsync();
 
             var product = await _context.Products
                 .Include(p => p.Category)
@@ -52,7 +52,7 @@ namespace ProductsApi.Controllers
                 return NotFound(new { message = "المنتج غير موجود." });
             }
 
-            return Ok(MapToDto(product, isOwner));
+            return Ok(MapToDto(product, canViewCost));
         }
 
         // GET: api/Products/barcode/{barcode}
@@ -60,7 +60,7 @@ namespace ProductsApi.Controllers
         public async Task<ActionResult<ProductResponseDto>> GetByBarcode(string barcode)
         {
             var storeId = User.GetStoreId();
-            var isOwner = User.IsOwner();
+            var canViewCost = await CanViewCostAndProfitAsync();
             var normalizedBarcode = barcode.Trim();
 
             var product = await _context.Products
@@ -72,14 +72,22 @@ namespace ProductsApi.Controllers
                 return NotFound(new { message = "لم يتم العثور على منتج بهذا الباركود." });
             }
 
-            return Ok(MapToDto(product, isOwner));
+            return Ok(MapToDto(product, canViewCost));
         }
 
         // POST: api/Products
         [HttpPost]
-        [Authorize(Roles = "Owner")]
         public async Task<ActionResult<ProductResponseDto>> Create(ProductUpsertDto dto)
         {
+            var (canManage, canViewCost) = await GetProductPermissionsAsync();
+            if (!canManage)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = "ليس لديك صلاحية إضافة المنتجات."
+                });
+            }
+
             var storeId = User.GetStoreId();
 
             if (dto.CategoryId.HasValue)
@@ -113,14 +121,22 @@ namespace ProductsApi.Controllers
                 await _context.Entry(product).Reference(p => p.Category).LoadAsync();
             }
 
-            return CreatedAtAction(nameof(GetById), new { id = product.Id }, MapToDto(product, true));
+            return CreatedAtAction(nameof(GetById), new { id = product.Id }, MapToDto(product, canViewCost));
         }
 
         // PUT: api/Products/5
         [HttpPut("{id:int}")]
-        [Authorize(Roles = "Owner")]
         public async Task<ActionResult<ProductResponseDto>> Update(int id, ProductUpsertDto dto)
         {
+            var (canManage, canViewCost) = await GetProductPermissionsAsync();
+            if (!canManage)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = "ليس لديك صلاحية تعديل المنتجات."
+                });
+            }
+
             var storeId = User.GetStoreId();
 
             var existing = await _context.Products
@@ -143,7 +159,10 @@ namespace ProductsApi.Controllers
 
             existing.Name = dto.Name.Trim();
             existing.Price = dto.Price;
-            existing.CostPrice = dto.CostPrice;
+            if (canViewCost)
+            {
+                existing.CostPrice = dto.CostPrice;
+            }
             existing.StockQuantity = dto.StockQuantity;
             existing.MinStockAlert = dto.MinStockAlert;
             existing.Barcode = string.IsNullOrWhiteSpace(dto.Barcode) ? null : dto.Barcode.Trim();
@@ -161,7 +180,7 @@ namespace ProductsApi.Controllers
                 existing.Category = null;
             }
 
-            return Ok(MapToDto(existing, true));
+            return Ok(MapToDto(existing, canViewCost));
         }
 
         // DELETE: api/Products/5
@@ -185,14 +204,32 @@ namespace ProductsApi.Controllers
             return NoContent();
         }
 
-        private static ProductResponseDto MapToDto(Product p, bool isOwner)
+        private async Task<bool> CanViewCostAndProfitAsync()
+        {
+            if (User.IsOwner()) return true;
+            var userId = User.GetUserId();
+            var user = await _context.Users.AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == userId);
+            return user?.CanViewCostAndProfit ?? false;
+        }
+
+        private async Task<(bool canManage, bool canViewCost)> GetProductPermissionsAsync()
+        {
+            if (User.IsOwner()) return (true, true);
+            var userId = User.GetUserId();
+            var user = await _context.Users.AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == userId);
+            return (user?.CanManageProducts ?? false, user?.CanViewCostAndProfit ?? false);
+        }
+
+        private static ProductResponseDto MapToDto(Product p, bool canViewCost)
         {
             return new ProductResponseDto
             {
                 Id = p.Id,
                 Name = p.Name,
                 Price = p.Price,
-                CostPrice = isOwner ? p.CostPrice : null,
+                CostPrice = canViewCost ? p.CostPrice : null,
                 StockQuantity = p.StockQuantity,
                 MinStockAlert = p.MinStockAlert,
                 Barcode = p.Barcode,

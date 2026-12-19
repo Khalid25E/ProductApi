@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219142019_UpgradeToCashierakPos";
+    public override string LastMigrationId => "20261219172720_AddAccountsPurchasesExpensesAndDebts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -168,6 +168,21 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("AccessFailedCount")
                     .HasColumnType("int");
 
+                b.Property<bool>("CanGiveDiscount")
+                    .HasColumnType("bit");
+
+                b.Property<bool>("CanManageProducts")
+                    .HasColumnType("bit");
+
+                b.Property<bool>("CanSellOnCredit")
+                    .HasColumnType("bit");
+
+                b.Property<bool>("CanViewAllInvoices")
+                    .HasColumnType("bit");
+
+                b.Property<bool>("CanViewCostAndProfit")
+                    .HasColumnType("bit");
+
                 b.Property<string>("ConcurrencyStamp")
                     .IsConcurrencyToken()
                     .HasColumnType("nvarchar(max)");
@@ -262,6 +277,44 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Categories");
             });
 
+        modelBuilder.Entity("ProductsApi.Models.Expense", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<decimal>("Amount")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<string>("Category")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateTime>("ExpenseDate")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("Notes")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<int>("StoreId")
+                    .HasColumnType("int");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("StoreId");
+
+                b.ToTable("Expenses");
+            });
+
         modelBuilder.Entity("ProductsApi.Models.Invoice", b =>
             {
                 var id = b.Property<int>("Id")
@@ -293,6 +346,12 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("InvoiceNumber")
                     .IsRequired()
                     .HasColumnType("nvarchar(max)");
+
+                b.Property<bool>("IsPaid")
+                    .HasColumnType("bit");
+
+                b.Property<DateTime?>("PaidAt")
+                    .HasColumnType("datetime2");
 
                 b.Property<string>("PaymentMethod")
                     .IsRequired()
@@ -442,6 +501,77 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Products");
             });
 
+        modelBuilder.Entity("ProductsApi.Models.Purchase", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("Notes")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<string>("PurchaseNumber")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<int>("StoreId")
+                    .HasColumnType("int");
+
+                b.Property<string>("SupplierName")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<decimal>("TotalAmount")
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("StoreId");
+
+                b.ToTable("Purchases");
+            });
+
+        modelBuilder.Entity("ProductsApi.Models.PurchaseItem", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<decimal>("LineTotal")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<int?>("ProductId")
+                    .HasColumnType("int");
+
+                b.Property<string>("ProductName")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<int>("PurchaseId")
+                    .HasColumnType("int");
+
+                b.Property<int>("Quantity")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("UnitCost")
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProductId");
+
+                b.HasIndex("PurchaseId");
+
+                b.ToTable("PurchaseItems");
+            });
+
         modelBuilder.Entity("ProductsApi.Models.Store", b =>
             {
                 var id = b.Property<int>("Id")
@@ -539,6 +669,17 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Store");
             });
 
+        modelBuilder.Entity("ProductsApi.Models.Expense", b =>
+            {
+                b.HasOne("ProductsApi.Models.Store", "Store")
+                    .WithMany()
+                    .HasForeignKey("StoreId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Store");
+            });
+
         modelBuilder.Entity("ProductsApi.Models.Invoice", b =>
             {
                 b.HasOne("ProductsApi.Models.Store", "Store")
@@ -586,7 +727,41 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Store");
             });
 
+        modelBuilder.Entity("ProductsApi.Models.Purchase", b =>
+            {
+                b.HasOne("ProductsApi.Models.Store", "Store")
+                    .WithMany()
+                    .HasForeignKey("StoreId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Store");
+            });
+
+        modelBuilder.Entity("ProductsApi.Models.PurchaseItem", b =>
+            {
+                b.HasOne("ProductsApi.Models.Product", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.SetNull);
+
+                b.HasOne("ProductsApi.Models.Purchase", "Purchase")
+                    .WithMany("Items")
+                    .HasForeignKey("PurchaseId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
+
+                b.Navigation("Purchase");
+            });
+
         modelBuilder.Entity("ProductsApi.Models.Invoice", b =>
+            {
+                b.Navigation("Items");
+            });
+
+        modelBuilder.Entity("ProductsApi.Models.Purchase", b =>
             {
                 b.Navigation("Items");
             });

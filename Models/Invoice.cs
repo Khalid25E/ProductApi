@@ -34,6 +34,10 @@ namespace ProductsApi.Models
 
         public string? CustomerName { get; set; }
 
+        public bool IsPaid { get; set; } = true;
+
+        public DateTime? PaidAt { get; set; }
+
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
         public List<InvoiceItem> Items { get; set; } = new();

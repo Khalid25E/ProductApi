@@ -27,12 +27,29 @@ namespace ProductsApi.Controllers
             var storeId = User.GetStoreId();
             var userId = User.GetUserId();
             var cashierName = User.GetFullName();
-            var isOwner = User.IsOwner();
+            var perms = await GetCurrentUserPermissionsAsync();
 
             var paymentMethod = NormalizePaymentMethod(dto.PaymentMethod);
             if (paymentMethod == null)
             {
                 return BadRequest(new { message = "طريقة الدفع غير صالحة. يجب أن تكون Cash أو Credit." });
+            }
+
+            // فرض صلاحيات البائع على الخصم والبيع الآجل
+            if (dto.Discount > 0 && !perms.CanGiveDiscount)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = "ليس لديك صلاحية منح خصم على الفواتير."
+                });
+            }
+
+            if (paymentMethod == "Credit" && !perms.CanSellOnCredit)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = "ليس لديك صلاحية البيع الآجل (الدين)."
+                });
             }
 
             var clientInvoiceId = string.IsNullOrWhiteSpace(dto.ClientInvoiceId)
@@ -48,7 +65,7 @@ namespace ProductsApi.Controllers
 
                 if (existing != null)
                 {
-                    return Ok(MapToDto(existing, isOwner));
+                    return Ok(MapToDto(existing, perms.CanViewCostAndProfit));
                 }
             }
 
@@ -108,6 +125,8 @@ namespace ProductsApi.Controllers
             var discount = Math.Min(dto.Discount, subtotal);
             var total = subtotal - discount;
             var totalProfit = total - totalCost;
+            var isPaid = paymentMethod != "Credit";
+            var now = DateTime.UtcNow;
 
             var invoice = new Invoice
             {
@@ -122,7 +141,9 @@ namespace ProductsApi.Controllers
                 TotalProfit = totalProfit,
                 PaymentMethod = paymentMethod,
                 CustomerName = string.IsNullOrWhiteSpace(dto.CustomerName) ? null : dto.CustomerName.Trim(),
-                CreatedAt = DateTime.UtcNow,
+                IsPaid = isPaid,
+                PaidAt = isPaid ? now : null,
+                CreatedAt = now,
                 Items = invoiceItems
             };
 
@@ -130,25 +151,26 @@ namespace ProductsApi.Controllers
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
 
-            return CreatedAtAction(nameof(GetById), new { id = invoice.Id }, MapToDto(invoice, isOwner));
+            return CreatedAtAction(nameof(GetById), new { id = invoice.Id }, MapToDto(invoice, perms.CanViewCostAndProfit));
         }
 
-        // GET: api/Invoices?from=&to=&paymentMethod=
+        // GET: api/Invoices?from=&to=&paymentMethod=&isPaid=
         [HttpGet]
         public async Task<ActionResult<IEnumerable<InvoiceResponseDto>>> GetAll(
             [FromQuery] DateTime? from,
             [FromQuery] DateTime? to,
-            [FromQuery] string? paymentMethod)
+            [FromQuery] string? paymentMethod,
+            [FromQuery] bool? isPaid)
         {
             var storeId = User.GetStoreId();
             var userId = User.GetUserId();
-            var isOwner = User.IsOwner();
+            var perms = await GetCurrentUserPermissionsAsync();
 
             var query = _context.Invoices
                 .Include(i => i.Items)
                 .Where(i => i.StoreId == storeId);
 
-            if (!isOwner)
+            if (!perms.CanViewAllInvoices)
             {
                 query = query.Where(i => i.CashierId == userId);
             }
@@ -172,11 +194,16 @@ namespace ProductsApi.Controllers
                 }
             }
 
+            if (isPaid.HasValue)
+            {
+                query = query.Where(i => i.IsPaid == isPaid.Value);
+            }
+
             var invoices = await query
                 .OrderByDescending(i => i.CreatedAt)
                 .ToListAsync();
 
-            return Ok(invoices.Select(i => MapToDto(i, isOwner)).ToList());
+            return Ok(invoices.Select(i => MapToDto(i, perms.CanViewCostAndProfit)).ToList());
         }
 
         // GET: api/Invoices/5
@@ -185,7 +212,7 @@ namespace ProductsApi.Controllers
         {
             var storeId = User.GetStoreId();
             var userId = User.GetUserId();
-            var isOwner = User.IsOwner();
+            var perms = await GetCurrentUserPermissionsAsync();
 
             var invoice = await _context.Invoices
                 .Include(i => i.Items)
@@ -196,12 +223,79 @@ namespace ProductsApi.Controllers
                 return NotFound(new { message = "الفاتورة غير موجودة." });
             }
 
-            if (!isOwner && invoice.CashierId != userId)
+            if (!perms.CanViewAllInvoices && invoice.CashierId != userId)
             {
                 return Forbid();
             }
 
-            return Ok(MapToDto(invoice, isOwner));
+            return Ok(MapToDto(invoice, perms.CanViewCostAndProfit));
+        }
+
+        // PATCH: api/Invoices/5/mark-paid
+        [HttpPatch("{id:int}/mark-paid")]
+        public async Task<ActionResult<InvoiceResponseDto>> MarkPaid(int id)
+        {
+            var storeId = User.GetStoreId();
+            var perms = await GetCurrentUserPermissionsAsync();
+
+            if (!perms.CanSellOnCredit)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = "ليس لديك صلاحية تسديد الفواتير الآجلة."
+                });
+            }
+
+            var invoice = await _context.Invoices
+                .Include(i => i.Items)
+                .FirstOrDefaultAsync(i => i.Id == id && i.StoreId == storeId);
+
+            if (invoice == null)
+            {
+                return NotFound(new { message = "الفاتورة غير موجودة." });
+            }
+
+            if (!invoice.IsPaid)
+            {
+                invoice.IsPaid = true;
+                invoice.PaidAt = DateTime.UtcNow;
+                await _context.SaveChangesAsync();
+            }
+
+            return Ok(MapToDto(invoice, perms.CanViewCostAndProfit));
+        }
+
+        private async Task<StaffPermissionsDto> GetCurrentUserPermissionsAsync()
+        {
+            if (User.IsOwner())
+            {
+                return new StaffPermissionsDto
+                {
+                    CanGiveDiscount = true,
+                    CanSellOnCredit = true,
+                    CanManageProducts = true,
+                    CanViewCostAndProfit = true,
+                    CanViewAllInvoices = true
+                };
+            }
+
+            var userId = User.GetUserId();
+            var user = await _context.Users.AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == userId);
+
+            if (user == null)
+            {
+                return new StaffPermissionsDto();
+            }
+
+            return new StaffPermissionsDto
+            {
+                CanGiveDiscount = user.CanGiveDiscount,
+                CanSellOnCredit = user.CanSellOnCredit,
+                CanManageProducts = user.CanManageProducts,
+                CanViewCostAndProfit = user.CanViewCostAndProfit,
+                CanViewAllInvoices = user.CanViewAllInvoices
+            };
         }
 
         private static string? NormalizePaymentMethod(string? value)
@@ -218,7 +312,7 @@ namespace ProductsApi.Controllers
             return $"INV-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
         }
 
-        private static InvoiceResponseDto MapToDto(Invoice i, bool isOwner)
+        private static InvoiceResponseDto MapToDto(Invoice i, bool canViewCostAndProfit)
         {
             return new InvoiceResponseDto
             {
@@ -231,9 +325,11 @@ namespace ProductsApi.Controllers
                 Subtotal = i.Subtotal,
                 Discount = i.Discount,
                 Total = i.Total,
-                TotalProfit = isOwner ? i.TotalProfit : null,
+                TotalProfit = canViewCostAndProfit ? i.TotalProfit : null,
                 PaymentMethod = i.PaymentMethod,
                 CustomerName = i.CustomerName,
+                IsPaid = i.IsPaid,
+                PaidAt = i.PaidAt,
                 CreatedAt = i.CreatedAt,
                 Items = i.Items.Select(item => new InvoiceItemResponseDto
                 {
@@ -242,7 +338,7 @@ namespace ProductsApi.Controllers
                     ProductName = item.ProductName,
                     Quantity = item.Quantity,
                     UnitPrice = item.UnitPrice,
-                    UnitCostPrice = isOwner ? item.UnitCostPrice : null,
+                    UnitCostPrice = canViewCostAndProfit ? item.UnitCostPrice : null,
                     LineTotal = item.LineTotal
                 }).ToList()
             };
