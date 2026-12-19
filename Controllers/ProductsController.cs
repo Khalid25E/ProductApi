@@ -1,7 +1,9 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ProductsApi.Data;
+using ProductsApi.DTOs;
+using ProductsApi.Extensions;
 using ProductsApi.Models;
 
 namespace ProductsApi.Controllers
@@ -18,58 +20,187 @@ namespace ProductsApi.Controllers
             _context = context;
         }
 
-        // GET: api/products
+        // GET: api/Products
         [HttpGet]
-        public async Task<ActionResult<IEnumerable<Product>>> GetAll()
+        public async Task<ActionResult<IEnumerable<ProductResponseDto>>> GetAll()
         {
-            return await _context.Products.ToListAsync();
+            var storeId = User.GetStoreId();
+            var isOwner = User.IsOwner();
+
+            var products = await _context.Products
+                .Include(p => p.Category)
+                .Where(p => p.StoreId == storeId)
+                .OrderBy(p => p.Name)
+                .ToListAsync();
+
+            return Ok(products.Select(p => MapToDto(p, isOwner)).ToList());
         }
 
-        // GET: api/products/5
-        [HttpGet("{id}")]
-        public async Task<ActionResult<Product>> GetById(int id)
+        // GET: api/Products/5
+        [HttpGet("{id:int}")]
+        public async Task<ActionResult<ProductResponseDto>> GetById(int id)
         {
-            var product = await _context.Products.FindAsync(id);
-            if (product == null) return NotFound();
-            return product;
+            var storeId = User.GetStoreId();
+            var isOwner = User.IsOwner();
+
+            var product = await _context.Products
+                .Include(p => p.Category)
+                .FirstOrDefaultAsync(p => p.Id == id && p.StoreId == storeId);
+
+            if (product == null)
+            {
+                return NotFound(new { message = "المنتج غير موجود." });
+            }
+
+            return Ok(MapToDto(product, isOwner));
         }
 
-        // POST: api/products
+        // GET: api/Products/barcode/{barcode}
+        [HttpGet("barcode/{barcode}")]
+        public async Task<ActionResult<ProductResponseDto>> GetByBarcode(string barcode)
+        {
+            var storeId = User.GetStoreId();
+            var isOwner = User.IsOwner();
+            var normalizedBarcode = barcode.Trim();
+
+            var product = await _context.Products
+                .Include(p => p.Category)
+                .FirstOrDefaultAsync(p => p.StoreId == storeId && p.Barcode == normalizedBarcode);
+
+            if (product == null)
+            {
+                return NotFound(new { message = "لم يتم العثور على منتج بهذا الباركود." });
+            }
+
+            return Ok(MapToDto(product, isOwner));
+        }
+
+        // POST: api/Products
         [HttpPost]
-        public async Task<ActionResult<Product>> Create(Product product)
+        [Authorize(Roles = "Owner")]
+        public async Task<ActionResult<ProductResponseDto>> Create(ProductUpsertDto dto)
         {
+            var storeId = User.GetStoreId();
+
+            if (dto.CategoryId.HasValue)
+            {
+                var categoryExists = await _context.Categories
+                    .AnyAsync(c => c.Id == dto.CategoryId.Value && c.StoreId == storeId);
+                if (!categoryExists)
+                {
+                    return BadRequest(new { message = "القسم المحدد غير موجود في هذا المتجر." });
+                }
+            }
+
+            var product = new Product
+            {
+                Name = dto.Name.Trim(),
+                Price = dto.Price,
+                CostPrice = dto.CostPrice,
+                StockQuantity = dto.StockQuantity,
+                MinStockAlert = dto.MinStockAlert,
+                Barcode = string.IsNullOrWhiteSpace(dto.Barcode) ? null : dto.Barcode.Trim(),
+                CategoryId = dto.CategoryId,
+                StoreId = storeId,
+                UpdatedAt = DateTime.UtcNow
+            };
+
             _context.Products.Add(product);
             await _context.SaveChangesAsync();
-            return CreatedAtAction(nameof(GetById), new { id = product.Id }, product);
+
+            if (product.CategoryId.HasValue)
+            {
+                await _context.Entry(product).Reference(p => p.Category).LoadAsync();
+            }
+
+            return CreatedAtAction(nameof(GetById), new { id = product.Id }, MapToDto(product, true));
         }
 
-        // PUT: api/products/5
-        [HttpPut("{id}")]
-        public async Task<IActionResult> Update(int id, Product product)
+        // PUT: api/Products/5
+        [HttpPut("{id:int}")]
+        [Authorize(Roles = "Owner")]
+        public async Task<ActionResult<ProductResponseDto>> Update(int id, ProductUpsertDto dto)
         {
-            if (id != product.Id) return BadRequest();
+            var storeId = User.GetStoreId();
 
-            var existing = await _context.Products.FindAsync(id);
-            if (existing == null) return NotFound();
+            var existing = await _context.Products
+                .FirstOrDefaultAsync(p => p.Id == id && p.StoreId == storeId);
 
-            existing.Name = product.Name;
-            existing.Price = product.Price;
+            if (existing == null)
+            {
+                return NotFound(new { message = "المنتج غير موجود." });
+            }
+
+            if (dto.CategoryId.HasValue)
+            {
+                var categoryExists = await _context.Categories
+                    .AnyAsync(c => c.Id == dto.CategoryId.Value && c.StoreId == storeId);
+                if (!categoryExists)
+                {
+                    return BadRequest(new { message = "القسم المحدد غير موجود في هذا المتجر." });
+                }
+            }
+
+            existing.Name = dto.Name.Trim();
+            existing.Price = dto.Price;
+            existing.CostPrice = dto.CostPrice;
+            existing.StockQuantity = dto.StockQuantity;
+            existing.MinStockAlert = dto.MinStockAlert;
+            existing.Barcode = string.IsNullOrWhiteSpace(dto.Barcode) ? null : dto.Barcode.Trim();
+            existing.CategoryId = dto.CategoryId;
+            existing.UpdatedAt = DateTime.UtcNow;
+
             await _context.SaveChangesAsync();
 
-            return NoContent();
+            if (existing.CategoryId.HasValue)
+            {
+                await _context.Entry(existing).Reference(p => p.Category).LoadAsync();
+            }
+            else
+            {
+                existing.Category = null;
+            }
+
+            return Ok(MapToDto(existing, true));
         }
 
-        // DELETE: api/products/5
-        [HttpDelete("{id}")]
+        // DELETE: api/Products/5
+        [HttpDelete("{id:int}")]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> Delete(int id)
         {
-            var product = await _context.Products.FindAsync(id);
-            if (product == null) return NotFound();
+            var storeId = User.GetStoreId();
+
+            var product = await _context.Products
+                .FirstOrDefaultAsync(p => p.Id == id && p.StoreId == storeId);
+
+            if (product == null)
+            {
+                return NotFound(new { message = "المنتج غير موجود." });
+            }
 
             _context.Products.Remove(product);
             await _context.SaveChangesAsync();
 
             return NoContent();
+        }
+
+        private static ProductResponseDto MapToDto(Product p, bool isOwner)
+        {
+            return new ProductResponseDto
+            {
+                Id = p.Id,
+                Name = p.Name,
+                Price = p.Price,
+                CostPrice = isOwner ? p.CostPrice : null,
+                StockQuantity = p.StockQuantity,
+                MinStockAlert = p.MinStockAlert,
+                Barcode = p.Barcode,
+                CategoryId = p.CategoryId,
+                CategoryName = p.Category?.Name,
+                StoreId = p.StoreId,
+                UpdatedAt = p.UpdatedAt
+            };
         }
     }
 }

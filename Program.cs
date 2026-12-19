@@ -4,8 +4,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using ProductsApi.Data;
+using ProductsApi.Models;
+using ProductsApi.Services;
 using System.Text;
-
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -14,11 +15,25 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
 // 2. إعداد ASP.NET Core Identity
-builder.Services.AddIdentity<IdentityUser, IdentityRole>()
+builder.Services.AddIdentity<ApplicationUser, IdentityRole>()
     .AddEntityFrameworkStores<AppDbContext>()
     .AddDefaultTokenProviders();
 
-// 3. إعداد JWT Authentication Schema
+// 3. خدمة البريد الإلكتروني بوضع مزدوج (SMTP / Dev Logger)
+builder.Services.AddScoped<IEmailService, SmtpEmailService>();
+
+// 4. إعداد CORS
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowAll", policy =>
+    {
+        policy.AllowAnyOrigin()
+              .AllowAnyHeader()
+              .AllowAnyMethod();
+    });
+});
+
+// 5. إعداد JWT Authentication Schema
 var jwtKey = builder.Configuration["Jwt:Key"]!;
 builder.Services.AddAuthentication(options =>
 {
@@ -43,7 +58,7 @@ builder.Services.AddAuthentication(options =>
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 
-// 4. إعداد Swagger مع زر Authorize لـ JWT
+// 6. إعداد Swagger مع زر Authorize لـ JWT
 builder.Services.AddSwaggerGen(options =>
 {
     options.AddSecurityDefinition("bearer", new OpenApiSecurityScheme
@@ -62,11 +77,35 @@ builder.Services.AddSwaggerGen(options =>
 
 var app = builder.Build();
 
+// تهيئة الأدوار (Owner و Cashier) تلقائياً عند التشغيل
+using (var scope = app.Services.CreateScope())
+{
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    try
+    {
+        var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
+        string[] roles = ["Owner", "Cashier"];
+        foreach (var role in roles)
+        {
+            if (!await roleManager.RoleExistsAsync(role))
+            {
+                await roleManager.CreateAsync(new IdentityRole(role));
+            }
+        }
+    }
+    catch (Exception ex)
+    {
+        logger.LogWarning(ex, "تعذر تهيئة الأدوار عند التشغيل. تأكد من تطبيق الترحيلات (Migrations) على قاعدة البيانات.");
+    }
+}
+
 // تفعيل Swagger في جميع البيئات (ليعمل على الاستضافة الحية)
 app.UseSwagger();
 app.UseSwaggerUI();
 
 app.UseHttpsRedirection();
+
+app.UseCors("AllowAll");
 
 app.UseAuthentication(); // يجب أن يكون قبل UseAuthorization
 app.UseAuthorization();

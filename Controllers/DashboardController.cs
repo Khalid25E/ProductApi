@@ -1,0 +1,113 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using ProductsApi.Data;
+using ProductsApi.DTOs;
+using ProductsApi.Extensions;
+
+namespace ProductsApi.Controllers
+{
+    [Route("api/[controller]")]
+    [ApiController]
+    [Authorize(Roles = "Owner")]
+    public class DashboardController : ControllerBase
+    {
+        private readonly AppDbContext _context;
+
+        public DashboardController(AppDbContext context)
+        {
+            _context = context;
+        }
+
+        // GET: api/Dashboard/summary
+        [HttpGet("summary")]
+        public async Task<ActionResult<DashboardSummaryDto>> GetSummary()
+        {
+            var storeId = User.GetStoreId();
+            var todayStart = DateTime.UtcNow.Date;
+            var tomorrowStart = todayStart.AddDays(1);
+            var sevenDaysStart = todayStart.AddDays(-6);
+
+            // مبيعات اليوم
+            var todayInvoices = await _context.Invoices
+                .Where(i => i.StoreId == storeId && i.CreatedAt >= todayStart && i.CreatedAt < tomorrowStart)
+                .Select(i => new { i.Total, i.TotalProfit })
+                .ToListAsync();
+
+            var todaySales = todayInvoices.Sum(i => i.Total);
+            var todayProfit = todayInvoices.Sum(i => i.TotalProfit);
+            var todayInvoicesCount = todayInvoices.Count;
+
+            // المنتجات والمخزون المنخفض
+            var totalProductsCount = await _context.Products
+                .CountAsync(p => p.StoreId == storeId);
+
+            var lowStockProducts = await _context.Products
+                .Where(p => p.StoreId == storeId && p.StockQuantity <= p.MinStockAlert)
+                .OrderBy(p => p.StockQuantity)
+                .Select(p => new LowStockProductDto
+                {
+                    Id = p.Id,
+                    Name = p.Name,
+                    StockQuantity = p.StockQuantity,
+                    MinStockAlert = p.MinStockAlert,
+                    Barcode = p.Barcode
+                })
+                .ToListAsync();
+
+            var lowStockCount = lowStockProducts.Count;
+
+            // مبيعات آخر 7 أيام
+            var recentInvoices = await _context.Invoices
+                .Where(i => i.StoreId == storeId && i.CreatedAt >= sevenDaysStart && i.CreatedAt < tomorrowStart)
+                .Select(i => new { Date = i.CreatedAt.Date, i.Total, i.TotalProfit })
+                .ToListAsync();
+
+            var groupedByDay = recentInvoices
+                .GroupBy(i => i.Date)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var last7DaysSales = Enumerable.Range(0, 7)
+                .Select(offset =>
+                {
+                    var date = sevenDaysStart.AddDays(offset);
+                    groupedByDay.TryGetValue(date, out var list);
+                    return new DailySalesDto
+                    {
+                        Date = date.ToString("yyyy-MM-dd"),
+                        Sales = list?.Sum(x => x.Total) ?? 0,
+                        Profit = list?.Sum(x => x.TotalProfit) ?? 0,
+                        InvoicesCount = list?.Count ?? 0
+                    };
+                })
+                .ToList();
+
+            // الأكثر مبيعاً (أعلى 5 منتجات في المتجر)
+            var topSellingProducts = await _context.InvoiceItems
+                .Where(ii => ii.Invoice != null && ii.Invoice.StoreId == storeId)
+                .GroupBy(ii => new { ii.ProductId, ii.ProductName })
+                .Select(g => new TopSellingProductDto
+                {
+                    ProductId = g.Key.ProductId,
+                    ProductName = g.Key.ProductName,
+                    TotalQuantity = g.Sum(x => x.Quantity),
+                    TotalRevenue = g.Sum(x => x.LineTotal)
+                })
+                .OrderByDescending(x => x.TotalQuantity)
+                .Take(5)
+                .ToListAsync();
+
+            return Ok(new DashboardSummaryDto
+            {
+                TodaySales = todaySales,
+                TodayProfit = todayProfit,
+                TodayInvoicesCount = todayInvoicesCount,
+                TotalProductsCount = totalProductsCount,
+                LowStockCount = lowStockCount,
+                LowStockProducts = lowStockProducts,
+                Last7DaysSales = last7DaysSales,
+                TopSellingProducts = topSellingProducts
+            });
+        }
+    }
+}
