@@ -90,6 +90,39 @@ namespace ProductsApi.Controllers
 
             var lowStockCount = lowStockProducts.Count;
 
+            // المنتجات المنتهية أو التي تنتهي صلاحيتها خلال 30 يوماً (بكمية > 0)
+            var expiryCutoff = todayStart.AddDays(30);
+            var expiringRaw = await _context.Products
+                .Where(p => p.StoreId == storeId
+                    && p.StockQuantity > 0
+                    && p.ExpiryDate != null
+                    && p.ExpiryDate <= expiryCutoff)
+                .OrderBy(p => p.ExpiryDate)
+                .Select(p => new
+                {
+                    p.Id,
+                    p.Name,
+                    p.StockQuantity,
+                    ExpiryDate = p.ExpiryDate!.Value,
+                    p.Barcode
+                })
+                .ToListAsync();
+
+            var expiringSoonProducts = expiringRaw
+                .Select(p => new ExpiringSoonProductDto
+                {
+                    Id = p.Id,
+                    Name = p.Name,
+                    StockQuantity = p.StockQuantity,
+                    ExpiryDate = p.ExpiryDate,
+                    IsExpired = p.ExpiryDate.Date < todayStart,
+                    DaysUntilExpiry = (int)(p.ExpiryDate.Date - todayStart).TotalDays,
+                    Barcode = p.Barcode
+                })
+                .ToList();
+
+            var expiringSoonCount = expiringSoonProducts.Count;
+
             // مبيعات آخر 7 أيام
             var recentInvoices = await _context.Invoices
                 .Where(i => i.StoreId == storeId && i.CreatedAt >= sevenDaysStart && i.CreatedAt < tomorrowStart)
@@ -139,11 +172,13 @@ namespace ProductsApi.Controllers
                 TodayInvoicesCount = todayInvoicesCount,
                 TotalProductsCount = totalProductsCount,
                 LowStockCount = lowStockCount,
+                ExpiringSoonCount = expiringSoonCount,
                 TotalUnpaidDebts = totalUnpaidDebts,
                 UnpaidDebtsCount = unpaidDebtsCount,
                 MonthPurchasesTotal = monthPurchasesTotal,
                 MonthExpensesTotal = monthExpensesTotal,
                 LowStockProducts = lowStockProducts,
+                ExpiringSoonProducts = expiringSoonProducts,
                 Last7DaysSales = last7DaysSales,
                 TopSellingProducts = topSellingProducts
             });

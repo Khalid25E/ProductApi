@@ -11,6 +11,13 @@ namespace ProductsApi.DTOs
         public int StockQuantity { get; set; }
         public int MinStockAlert { get; set; }
         public string? Barcode { get; set; }
+        public DateTime? ExpiryDate { get; set; }
+        public bool IsExpired { get; set; }
+        public bool IsExpiringSoon { get; set; }
+        public string? UnitName { get; set; }
+        public string? SecondaryUnitName { get; set; }
+        public int? SecondaryUnitFactor { get; set; }
+        public decimal? SecondaryUnitPrice { get; set; }
         public int? CategoryId { get; set; }
         public string? CategoryName { get; set; }
         public int StoreId { get; set; }
@@ -35,6 +42,17 @@ namespace ProductsApi.DTOs
         public int MinStockAlert { get; set; } = 5;
 
         public string? Barcode { get; set; }
+
+        public DateTime? ExpiryDate { get; set; }
+
+        public string? UnitName { get; set; } = "حبة";
+
+        public string? SecondaryUnitName { get; set; }
+
+        public int? SecondaryUnitFactor { get; set; }
+
+        [Range(0, double.MaxValue)]
+        public decimal? SecondaryUnitPrice { get; set; }
 
         public int? CategoryId { get; set; }
     }

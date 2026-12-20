@@ -19,6 +19,16 @@ namespace ProductsApi.Models
 
         public string? Barcode { get; set; }
 
+        public DateTime? ExpiryDate { get; set; }
+
+        public string? UnitName { get; set; } = "حبة";
+
+        public string? SecondaryUnitName { get; set; }
+
+        public int? SecondaryUnitFactor { get; set; }
+
+        public decimal? SecondaryUnitPrice { get; set; }
+
         public int? CategoryId { get; set; }
 
         public Category? Category { get; set; }

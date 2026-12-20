@@ -439,7 +439,13 @@ namespace ProductsApi.Controllers
                     _context.Purchases.RemoveRange(purchases);
                 }
 
-                // 3. حذف المصاريف والمنتجات والأقسام
+                // 6. حذف الورديات الخاصة بالمتجر قبل حذف المستخدمين والمتجر
+                var cashShifts = await _context.CashShifts
+                    .Where(cs => cs.StoreId == storeId)
+                    .ToListAsync();
+                _context.CashShifts.RemoveRange(cashShifts);
+
+                // 7. حذف المصاريف والمنتجات والأقسام
                 var expenses = await _context.Expenses
                     .Where(e => e.StoreId == storeId)
                     .ToListAsync();

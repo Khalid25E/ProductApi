@@ -20,16 +20,24 @@ namespace ProductsApi.Controllers
             _context = context;
         }
 
-        // GET: api/Products
+        // GET: api/Products?expiringSoon=
         [HttpGet]
-        public async Task<ActionResult<IEnumerable<ProductResponseDto>>> GetAll()
+        public async Task<ActionResult<IEnumerable<ProductResponseDto>>> GetAll([FromQuery] bool? expiringSoon)
         {
             var storeId = User.GetStoreId();
             var canViewCost = await CanViewCostAndProfitAsync();
 
-            var products = await _context.Products
+            var query = _context.Products
                 .Include(p => p.Category)
-                .Where(p => p.StoreId == storeId)
+                .Where(p => p.StoreId == storeId);
+
+            if (expiringSoon == true)
+            {
+                var cutoff = DateTime.UtcNow.Date.AddDays(30);
+                query = query.Where(p => p.ExpiryDate != null && p.ExpiryDate <= cutoff);
+            }
+
+            var products = await query
                 .OrderBy(p => p.Name)
                 .ToListAsync();
 
@@ -88,6 +96,11 @@ namespace ProductsApi.Controllers
                 });
             }
 
+            if (dto.SecondaryUnitFactor.HasValue && dto.SecondaryUnitFactor.Value <= 1)
+            {
+                return BadRequest(new { message = "معامل الوحدة الكبرى (SecondaryUnitFactor) يجب أن يكون أكبر من 1." });
+            }
+
             var storeId = User.GetStoreId();
 
             if (dto.CategoryId.HasValue)
@@ -108,6 +121,11 @@ namespace ProductsApi.Controllers
                 StockQuantity = dto.StockQuantity,
                 MinStockAlert = dto.MinStockAlert,
                 Barcode = string.IsNullOrWhiteSpace(dto.Barcode) ? null : dto.Barcode.Trim(),
+                ExpiryDate = dto.ExpiryDate,
+                UnitName = string.IsNullOrWhiteSpace(dto.UnitName) ? "حبة" : dto.UnitName.Trim(),
+                SecondaryUnitName = string.IsNullOrWhiteSpace(dto.SecondaryUnitName) ? null : dto.SecondaryUnitName.Trim(),
+                SecondaryUnitFactor = dto.SecondaryUnitFactor,
+                SecondaryUnitPrice = dto.SecondaryUnitPrice,
                 CategoryId = dto.CategoryId,
                 StoreId = storeId,
                 UpdatedAt = DateTime.UtcNow
@@ -135,6 +153,11 @@ namespace ProductsApi.Controllers
                 {
                     message = "ليس لديك صلاحية تعديل المنتجات."
                 });
+            }
+
+            if (dto.SecondaryUnitFactor.HasValue && dto.SecondaryUnitFactor.Value <= 1)
+            {
+                return BadRequest(new { message = "معامل الوحدة الكبرى (SecondaryUnitFactor) يجب أن يكون أكبر من 1." });
             }
 
             var storeId = User.GetStoreId();
@@ -166,6 +189,11 @@ namespace ProductsApi.Controllers
             existing.StockQuantity = dto.StockQuantity;
             existing.MinStockAlert = dto.MinStockAlert;
             existing.Barcode = string.IsNullOrWhiteSpace(dto.Barcode) ? null : dto.Barcode.Trim();
+            existing.ExpiryDate = dto.ExpiryDate;
+            existing.UnitName = string.IsNullOrWhiteSpace(dto.UnitName) ? "حبة" : dto.UnitName.Trim();
+            existing.SecondaryUnitName = string.IsNullOrWhiteSpace(dto.SecondaryUnitName) ? null : dto.SecondaryUnitName.Trim();
+            existing.SecondaryUnitFactor = dto.SecondaryUnitFactor;
+            existing.SecondaryUnitPrice = dto.SecondaryUnitPrice;
             existing.CategoryId = dto.CategoryId;
             existing.UpdatedAt = DateTime.UtcNow;
 
@@ -224,6 +252,10 @@ namespace ProductsApi.Controllers
 
         private static ProductResponseDto MapToDto(Product p, bool canViewCost)
         {
+            var today = DateTime.UtcNow.Date;
+            var isExpired = p.ExpiryDate.HasValue && p.ExpiryDate.Value.Date < today;
+            var isExpiringSoon = p.ExpiryDate.HasValue && !isExpired && p.ExpiryDate.Value.Date <= today.AddDays(30);
+
             return new ProductResponseDto
             {
                 Id = p.Id,
@@ -233,6 +265,13 @@ namespace ProductsApi.Controllers
                 StockQuantity = p.StockQuantity,
                 MinStockAlert = p.MinStockAlert,
                 Barcode = p.Barcode,
+                ExpiryDate = p.ExpiryDate,
+                IsExpired = isExpired,
+                IsExpiringSoon = isExpiringSoon,
+                UnitName = string.IsNullOrWhiteSpace(p.UnitName) ? "حبة" : p.UnitName,
+                SecondaryUnitName = p.SecondaryUnitName,
+                SecondaryUnitFactor = p.SecondaryUnitFactor,
+                SecondaryUnitPrice = p.SecondaryUnitPrice,
                 CategoryId = p.CategoryId,
                 CategoryName = p.Category?.Name,
                 StoreId = p.StoreId,

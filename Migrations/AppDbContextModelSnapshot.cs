@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220190142_AddCustomersLedgerAndSalesReturns";
+    public override string LastMigrationId => "20261220200723_AddShiftsExpiryAndMultiUnit";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -253,6 +253,73 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("StoreId");
 
                 b.ToTable("AspNetUsers");
+            });
+
+        modelBuilder.Entity("ProductsApi.Models.CashShift", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<decimal?>("ActualCash")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("CashRefundsTotal")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("CashSalesTotal")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<DateTime?>("ClosedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<decimal>("CreditSalesTotal")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("CustomerPaymentsTotal")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal?>("Difference")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("ExpectedCash")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("ExpensesTotal")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<bool>("IsOpen")
+                    .HasColumnType("bit");
+
+                b.Property<string>("Notes")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<DateTime>("OpenedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<decimal>("OpeningBalance")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<int>("StoreId")
+                    .HasColumnType("int");
+
+                b.Property<string>("UserId")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(450)");
+
+                b.Property<string>("UserName")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId");
+
+                b.HasIndex("StoreId", "UserId", "IsOpen");
+
+                b.ToTable("CashShifts");
             });
 
         modelBuilder.Entity("ProductsApi.Models.Category", b =>
@@ -558,6 +625,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<decimal>("CostPrice")
                     .HasColumnType("decimal(18,2)");
 
+                b.Property<DateTime?>("ExpiryDate")
+                    .HasColumnType("datetime2");
+
                 b.Property<int>("MinStockAlert")
                     .HasColumnType("int");
 
@@ -568,11 +638,23 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<decimal>("Price")
                     .HasColumnType("decimal(18,2)");
 
+                b.Property<int?>("SecondaryUnitFactor")
+                    .HasColumnType("int");
+
+                b.Property<string>("SecondaryUnitName")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<decimal?>("SecondaryUnitPrice")
+                    .HasColumnType("decimal(18,2)");
+
                 b.Property<int>("StockQuantity")
                     .HasColumnType("int");
 
                 b.Property<int>("StoreId")
                     .HasColumnType("int");
+
+                b.Property<string>("UnitName")
+                    .HasColumnType("nvarchar(max)");
 
                 b.Property<DateTime>("UpdatedAt")
                     .HasColumnType("datetime2");
@@ -824,6 +906,25 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Store");
+            });
+
+        modelBuilder.Entity("ProductsApi.Models.CashShift", b =>
+            {
+                b.HasOne("ProductsApi.Models.Store", "Store")
+                    .WithMany()
+                    .HasForeignKey("StoreId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("ProductsApi.Models.ApplicationUser", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Store");
+
+                b.Navigation("User");
             });
 
         modelBuilder.Entity("ProductsApi.Models.Category", b =>

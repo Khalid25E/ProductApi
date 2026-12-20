@@ -23,6 +23,7 @@ namespace ProductsApi.Data
         public DbSet<CustomerPayment> CustomerPayments { get; set; }
         public DbSet<SalesReturn> SalesReturns { get; set; }
         public DbSet<SalesReturnItem> SalesReturnItems { get; set; }
+        public DbSet<CashShift> CashShifts { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
@@ -33,6 +34,7 @@ namespace ProductsApi.Data
             {
                 entity.Property(p => p.Price).HasColumnType("decimal(18,2)");
                 entity.Property(p => p.CostPrice).HasColumnType("decimal(18,2)");
+                entity.Property(p => p.SecondaryUnitPrice).HasColumnType("decimal(18,2)");
 
                 entity.HasOne(p => p.Store)
                     .WithMany()
@@ -211,6 +213,31 @@ namespace ProductsApi.Data
                     .WithMany()
                     .HasForeignKey(e => e.StoreId)
                     .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<CashShift>(entity =>
+            {
+                entity.Property(cs => cs.OpeningBalance).HasColumnType("decimal(18,2)");
+                entity.Property(cs => cs.CashSalesTotal).HasColumnType("decimal(18,2)");
+                entity.Property(cs => cs.CreditSalesTotal).HasColumnType("decimal(18,2)");
+                entity.Property(cs => cs.CashRefundsTotal).HasColumnType("decimal(18,2)");
+                entity.Property(cs => cs.CustomerPaymentsTotal).HasColumnType("decimal(18,2)");
+                entity.Property(cs => cs.ExpensesTotal).HasColumnType("decimal(18,2)");
+                entity.Property(cs => cs.ExpectedCash).HasColumnType("decimal(18,2)");
+                entity.Property(cs => cs.ActualCash).HasColumnType("decimal(18,2)");
+                entity.Property(cs => cs.Difference).HasColumnType("decimal(18,2)");
+
+                entity.HasOne(cs => cs.Store)
+                    .WithMany()
+                    .HasForeignKey(cs => cs.StoreId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(cs => cs.User)
+                    .WithMany()
+                    .HasForeignKey(cs => cs.UserId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasIndex(cs => new { cs.StoreId, cs.UserId, cs.IsOpen });
             });
         }
     }
