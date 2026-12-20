@@ -19,6 +19,10 @@ namespace ProductsApi.Data
         public DbSet<Purchase> Purchases { get; set; }
         public DbSet<PurchaseItem> PurchaseItems { get; set; }
         public DbSet<Expense> Expenses { get; set; }
+        public DbSet<Customer> Customers { get; set; }
+        public DbSet<CustomerPayment> CustomerPayments { get; set; }
+        public DbSet<SalesReturn> SalesReturns { get; set; }
+        public DbSet<SalesReturnItem> SalesReturnItems { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
@@ -64,17 +68,34 @@ namespace ProductsApi.Data
                 entity.HasIndex(o => new { o.Email, o.Purpose, o.IsUsed });
             });
 
+            builder.Entity<Customer>(entity =>
+            {
+                entity.HasOne(c => c.Store)
+                    .WithMany()
+                    .HasForeignKey(c => c.StoreId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasIndex(c => new { c.StoreId, c.Name });
+            });
+
             builder.Entity<Invoice>(entity =>
             {
                 entity.Property(i => i.Subtotal).HasColumnType("decimal(18,2)");
                 entity.Property(i => i.Discount).HasColumnType("decimal(18,2)");
                 entity.Property(i => i.Total).HasColumnType("decimal(18,2)");
                 entity.Property(i => i.TotalProfit).HasColumnType("decimal(18,2)");
+                entity.Property(i => i.PaidAmount).HasColumnType("decimal(18,2)");
+                entity.Property(i => i.ReturnedAmount).HasColumnType("decimal(18,2)");
 
                 entity.HasOne(i => i.Store)
                     .WithMany()
                     .HasForeignKey(i => i.StoreId)
                     .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(i => i.Customer)
+                    .WithMany()
+                    .HasForeignKey(i => i.CustomerId)
+                    .OnDelete(DeleteBehavior.SetNull);
 
                 entity.HasIndex(i => new { i.StoreId, i.ClientInvoiceId })
                     .IsUnique()
@@ -95,6 +116,64 @@ namespace ProductsApi.Data
                 entity.HasOne(ii => ii.Product)
                     .WithMany()
                     .HasForeignKey(ii => ii.ProductId)
+                    .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            builder.Entity<CustomerPayment>(entity =>
+            {
+                entity.Property(cp => cp.Amount).HasColumnType("decimal(18,2)");
+
+                entity.HasOne(cp => cp.Store)
+                    .WithMany()
+                    .HasForeignKey(cp => cp.StoreId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(cp => cp.Customer)
+                    .WithMany()
+                    .HasForeignKey(cp => cp.CustomerId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(cp => cp.Invoice)
+                    .WithMany()
+                    .HasForeignKey(cp => cp.InvoiceId)
+                    .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            builder.Entity<SalesReturn>(entity =>
+            {
+                entity.Property(sr => sr.TotalRefundAmount).HasColumnType("decimal(18,2)");
+                entity.Property(sr => sr.TotalProfitImpact).HasColumnType("decimal(18,2)");
+
+                entity.HasOne(sr => sr.Store)
+                    .WithMany()
+                    .HasForeignKey(sr => sr.StoreId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(sr => sr.Invoice)
+                    .WithMany()
+                    .HasForeignKey(sr => sr.InvoiceId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<SalesReturnItem>(entity =>
+            {
+                entity.Property(sri => sri.UnitPrice).HasColumnType("decimal(18,2)");
+                entity.Property(sri => sri.UnitCostPrice).HasColumnType("decimal(18,2)");
+                entity.Property(sri => sri.LineRefundTotal).HasColumnType("decimal(18,2)");
+
+                entity.HasOne(sri => sri.SalesReturn)
+                    .WithMany(sr => sr.Items)
+                    .HasForeignKey(sri => sri.SalesReturnId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(sri => sri.InvoiceItem)
+                    .WithMany()
+                    .HasForeignKey(sri => sri.InvoiceItemId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(sri => sri.Product)
+                    .WithMany()
+                    .HasForeignKey(sri => sri.ProductId)
                     .OnDelete(DeleteBehavior.SetNull);
             });
 

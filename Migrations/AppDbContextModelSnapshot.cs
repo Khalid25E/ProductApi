@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219172720_AddAccountsPurchasesExpensesAndDebts";
+    public override string LastMigrationId => "20261220190142_AddCustomersLedgerAndSalesReturns";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -277,6 +277,77 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Categories");
             });
 
+        modelBuilder.Entity("ProductsApi.Models.Customer", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(450)");
+
+                b.Property<string>("Notes")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<string>("Phone")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<int>("StoreId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("StoreId", "Name");
+
+                b.ToTable("Customers");
+            });
+
+        modelBuilder.Entity("ProductsApi.Models.CustomerPayment", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<decimal>("Amount")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<int>("CustomerId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("InvoiceId")
+                    .HasColumnType("int");
+
+                b.Property<string>("Notes")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<DateTime>("PaidAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ReceivedByUserId")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<int>("StoreId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CustomerId");
+
+                b.HasIndex("InvoiceId");
+
+                b.HasIndex("StoreId");
+
+                b.ToTable("CustomerPayments");
+            });
+
         modelBuilder.Entity("ProductsApi.Models.Expense", b =>
             {
                 var id = b.Property<int>("Id")
@@ -337,6 +408,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime>("CreatedAt")
                     .HasColumnType("datetime2");
 
+                b.Property<int?>("CustomerId")
+                    .HasColumnType("int");
+
                 b.Property<string>("CustomerName")
                     .HasColumnType("nvarchar(max)");
 
@@ -350,12 +424,18 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("IsPaid")
                     .HasColumnType("bit");
 
+                b.Property<decimal>("PaidAmount")
+                    .HasColumnType("decimal(18,2)");
+
                 b.Property<DateTime?>("PaidAt")
                     .HasColumnType("datetime2");
 
                 b.Property<string>("PaymentMethod")
                     .IsRequired()
                     .HasColumnType("nvarchar(max)");
+
+                b.Property<decimal>("ReturnedAmount")
+                    .HasColumnType("decimal(18,2)");
 
                 b.Property<int>("StoreId")
                     .HasColumnType("int");
@@ -370,6 +450,8 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("decimal(18,2)");
 
                 b.HasKey("Id");
+
+                b.HasIndex("CustomerId");
 
                 b.HasIndex("StoreId", "ClientInvoiceId")
                     .IsUnique()
@@ -400,6 +482,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("nvarchar(max)");
 
                 b.Property<int>("Quantity")
+                    .HasColumnType("int");
+
+                b.Property<int>("ReturnedQuantity")
                     .HasColumnType("int");
 
                 b.Property<decimal>("UnitCostPrice")
@@ -572,6 +657,89 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("PurchaseItems");
             });
 
+        modelBuilder.Entity("ProductsApi.Models.SalesReturn", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("InvoiceId")
+                    .HasColumnType("int");
+
+                b.Property<string>("ProcessedByUserId")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<string>("Reason")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<int>("StoreId")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("TotalProfitImpact")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("TotalRefundAmount")
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("InvoiceId");
+
+                b.HasIndex("StoreId");
+
+                b.ToTable("SalesReturns");
+            });
+
+        modelBuilder.Entity("ProductsApi.Models.SalesReturnItem", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("InvoiceItemId")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("LineRefundTotal")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<int?>("ProductId")
+                    .HasColumnType("int");
+
+                b.Property<string>("ProductName")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<int>("Quantity")
+                    .HasColumnType("int");
+
+                b.Property<int>("SalesReturnId")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("UnitCostPrice")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("UnitPrice")
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("InvoiceItemId");
+
+                b.HasIndex("ProductId");
+
+                b.HasIndex("SalesReturnId");
+
+                b.ToTable("SalesReturnItems");
+            });
+
         modelBuilder.Entity("ProductsApi.Models.Store", b =>
             {
                 var id = b.Property<int>("Id")
@@ -669,6 +837,43 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Store");
             });
 
+        modelBuilder.Entity("ProductsApi.Models.Customer", b =>
+            {
+                b.HasOne("ProductsApi.Models.Store", "Store")
+                    .WithMany()
+                    .HasForeignKey("StoreId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Store");
+            });
+
+        modelBuilder.Entity("ProductsApi.Models.CustomerPayment", b =>
+            {
+                b.HasOne("ProductsApi.Models.Customer", "Customer")
+                    .WithMany()
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("ProductsApi.Models.Invoice", "Invoice")
+                    .WithMany()
+                    .HasForeignKey("InvoiceId")
+                    .OnDelete(DeleteBehavior.SetNull);
+
+                b.HasOne("ProductsApi.Models.Store", "Store")
+                    .WithMany()
+                    .HasForeignKey("StoreId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Customer");
+
+                b.Navigation("Invoice");
+
+                b.Navigation("Store");
+            });
+
         modelBuilder.Entity("ProductsApi.Models.Expense", b =>
             {
                 b.HasOne("ProductsApi.Models.Store", "Store")
@@ -682,11 +887,18 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("ProductsApi.Models.Invoice", b =>
             {
+                b.HasOne("ProductsApi.Models.Customer", "Customer")
+                    .WithMany()
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.SetNull);
+
                 b.HasOne("ProductsApi.Models.Store", "Store")
                     .WithMany()
                     .HasForeignKey("StoreId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.Navigation("Customer");
 
                 b.Navigation("Store");
             });
@@ -756,12 +968,62 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Purchase");
             });
 
+        modelBuilder.Entity("ProductsApi.Models.SalesReturn", b =>
+            {
+                b.HasOne("ProductsApi.Models.Invoice", "Invoice")
+                    .WithMany()
+                    .HasForeignKey("InvoiceId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("ProductsApi.Models.Store", "Store")
+                    .WithMany()
+                    .HasForeignKey("StoreId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Invoice");
+
+                b.Navigation("Store");
+            });
+
+        modelBuilder.Entity("ProductsApi.Models.SalesReturnItem", b =>
+            {
+                b.HasOne("ProductsApi.Models.InvoiceItem", "InvoiceItem")
+                    .WithMany()
+                    .HasForeignKey("InvoiceItemId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("ProductsApi.Models.Product", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.SetNull);
+
+                b.HasOne("ProductsApi.Models.SalesReturn", "SalesReturn")
+                    .WithMany("Items")
+                    .HasForeignKey("SalesReturnId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("InvoiceItem");
+
+                b.Navigation("Product");
+
+                b.Navigation("SalesReturn");
+            });
+
         modelBuilder.Entity("ProductsApi.Models.Invoice", b =>
             {
                 b.Navigation("Items");
             });
 
         modelBuilder.Entity("ProductsApi.Models.Purchase", b =>
+            {
+                b.Navigation("Items");
+            });
+
+        modelBuilder.Entity("ProductsApi.Models.SalesReturn", b =>
             {
                 b.Navigation("Items");
             });

@@ -19,6 +19,8 @@ namespace ProductsApi.Models
 
         public int Quantity { get; set; }
 
+        public int ReturnedQuantity { get; set; } = 0;
+
         public decimal UnitPrice { get; set; }
 
         public decimal UnitCostPrice { get; set; }

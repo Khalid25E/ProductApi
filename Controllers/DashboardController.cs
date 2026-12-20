@@ -36,8 +36,14 @@ namespace ProductsApi.Controllers
                 .Select(i => new { i.Total, i.TotalProfit })
                 .ToListAsync();
 
-            var todaySales = todayInvoices.Sum(i => i.Total);
-            var todayProfit = todayInvoices.Sum(i => i.TotalProfit);
+            // مرتجعات اليوم (تُخصم من مبيعات وأرباح اليوم لدقة صافي الربح)
+            var todayReturns = await _context.SalesReturns
+                .Where(sr => sr.StoreId == storeId && sr.CreatedAt >= todayStart && sr.CreatedAt < tomorrowStart)
+                .Select(sr => new { sr.TotalRefundAmount, sr.TotalProfitImpact })
+                .ToListAsync();
+
+            var todaySales = todayInvoices.Sum(i => i.Total) - todayReturns.Sum(r => r.TotalRefundAmount);
+            var todayProfit = todayInvoices.Sum(i => i.TotalProfit) - todayReturns.Sum(r => r.TotalProfitImpact);
             var todayInvoicesCount = todayInvoices.Count;
 
             // مصاريف اليوم وصافي الربح الحقيقي
@@ -47,13 +53,13 @@ namespace ProductsApi.Controllers
 
             var todayNetProfit = todayProfit - todayExpenses;
 
-            // الديون غير المسددة (الفواتير الآجلة غير المدفوعة)
+            // الديون غير المسددة (المتبقي الفعلي: Total - ReturnedAmount - PaidAmount)
             var unpaidDebts = await _context.Invoices
                 .Where(i => i.StoreId == storeId && i.PaymentMethod == "Credit" && !i.IsPaid)
-                .Select(i => i.Total)
+                .Select(i => new { i.Total, i.ReturnedAmount, i.PaidAmount })
                 .ToListAsync();
 
-            var totalUnpaidDebts = unpaidDebts.Sum();
+            var totalUnpaidDebts = unpaidDebts.Sum(i => Math.Max(0m, i.Total - i.ReturnedAmount - i.PaidAmount));
             var unpaidDebtsCount = unpaidDebts.Count;
 
             // مشتريات ومصاريف الشهر الحالي

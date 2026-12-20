@@ -283,6 +283,52 @@ namespace ProductsApi.Controllers
             return Ok(new { message = "تم إعادة تعيين كلمة المرور بنجاح." });
         }
 
+        [HttpGet("me")]
+        [Authorize]
+        public async Task<IActionResult> Me()
+        {
+            var userId = User.GetUserId();
+            var user = await _userManager.FindByIdAsync(userId);
+            if (user == null)
+            {
+                return Unauthorized(new { message = "المستخدم غير موجود." });
+            }
+
+            if (!user.IsActive)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    code = "ACCOUNT_DISABLED",
+                    message = "تم إيقاف هذا الحساب. يرجى التواصل مع مدير المتجر."
+                });
+            }
+
+            var roles = await _userManager.GetRolesAsync(user);
+            var role = roles.FirstOrDefault() ?? "Cashier";
+            var isOwner = string.Equals(role, "Owner", StringComparison.OrdinalIgnoreCase);
+            var store = await _context.Stores.FindAsync(user.StoreId);
+
+            return Ok(new
+            {
+                userId = user.Id,
+                fullName = user.FullName ?? string.Empty,
+                email = user.Email ?? string.Empty,
+                role,
+                isActive = user.IsActive,
+                storeId = user.StoreId,
+                storeName = store?.Name ?? "متجري",
+                currency = store?.Currency ?? "ر.ي",
+                permissions = new StaffPermissionsDto
+                {
+                    CanGiveDiscount = isOwner || user.CanGiveDiscount,
+                    CanSellOnCredit = isOwner || user.CanSellOnCredit,
+                    CanManageProducts = isOwner || user.CanManageProducts,
+                    CanViewCostAndProfit = isOwner || user.CanViewCostAndProfit,
+                    CanViewAllInvoices = isOwner || user.CanViewAllInvoices
+                }
+            });
+        }
+
         [HttpPost("change-password")]
         [Authorize]
         public async Task<IActionResult> ChangePassword(ChangePasswordDto dto)
@@ -324,7 +370,32 @@ namespace ProductsApi.Controllers
             await using var transaction = await _context.Database.BeginTransactionAsync();
             try
             {
-                // 1. حذف عناصر الفواتير ثم الفواتير
+                // 1. حذف عناصر المرتجعات ثم المرتجعات
+                var storeSalesReturnIds = await _context.SalesReturns
+                    .Where(sr => sr.StoreId == storeId)
+                    .Select(sr => sr.Id)
+                    .ToListAsync();
+
+                if (storeSalesReturnIds.Count > 0)
+                {
+                    var salesReturnItems = await _context.SalesReturnItems
+                        .Where(sri => storeSalesReturnIds.Contains(sri.SalesReturnId))
+                        .ToListAsync();
+                    _context.SalesReturnItems.RemoveRange(salesReturnItems);
+
+                    var salesReturns = await _context.SalesReturns
+                        .Where(sr => sr.StoreId == storeId)
+                        .ToListAsync();
+                    _context.SalesReturns.RemoveRange(salesReturns);
+                }
+
+                // 2. حذف دفعات العملاء
+                var customerPayments = await _context.CustomerPayments
+                    .Where(cp => cp.StoreId == storeId)
+                    .ToListAsync();
+                _context.CustomerPayments.RemoveRange(customerPayments);
+
+                // 3. حذف عناصر الفواتير ثم الفواتير
                 var storeInvoiceIds = await _context.Invoices
                     .Where(i => i.StoreId == storeId)
                     .Select(i => i.Id)
@@ -343,7 +414,13 @@ namespace ProductsApi.Controllers
                     _context.Invoices.RemoveRange(invoices);
                 }
 
-                // 2. حذف عناصر المشتريات ثم المشتريات
+                // 4. حذف العملاء
+                var customers = await _context.Customers
+                    .Where(c => c.StoreId == storeId)
+                    .ToListAsync();
+                _context.Customers.RemoveRange(customers);
+
+                // 5. حذف عناصر المشتريات ثم المشتريات
                 var storePurchaseIds = await _context.Purchases
                     .Where(p => p.StoreId == storeId)
                     .Select(p => p.Id)

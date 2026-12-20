@@ -32,7 +32,15 @@ namespace ProductsApi.Models
         [Required]
         public string PaymentMethod { get; set; } = "Cash"; // "Cash" or "Credit"
 
+        public int? CustomerId { get; set; }
+
+        public Customer? Customer { get; set; }
+
         public string? CustomerName { get; set; }
+
+        public decimal PaidAmount { get; set; } = 0;
+
+        public decimal ReturnedAmount { get; set; } = 0;
 
         public bool IsPaid { get; set; } = true;
 
