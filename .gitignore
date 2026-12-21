@@ -488,3 +488,6 @@ $RECYCLE.BIN/
 
 Properties/PublishProfiles/
 *.publishSettings
+
+# Production secrets
+appsettings.Production.json
