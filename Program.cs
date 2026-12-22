@@ -19,8 +19,12 @@ builder.Services.AddIdentity<ApplicationUser, IdentityRole>()
     .AddEntityFrameworkStores<AppDbContext>()
     .AddDefaultTokenProviders();
 
-// 3. خدمة البريد الإلكتروني بوضع مزدوج (SMTP / Dev Logger)
+// 3. خدمة البريد الإلكتروني بوضع مزدوج (SMTP / Dev Logger) + خدمة Firebase SMS Proxy
 builder.Services.AddScoped<IEmailService, SmtpEmailService>();
+builder.Services.AddHttpClient<ISmsProxyService, FirebaseSmsProxyService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
 
 // 4. إعداد CORS
 builder.Services.AddCors(options =>

@@ -12,6 +12,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ProductsApi.Controllers
 {
@@ -22,21 +23,25 @@ namespace ProductsApi.Controllers
         private const string PurposeVerifyAccount = "VerifyAccount";
         private const string PurposeResetPassword = "ResetPassword";
         private const int MaxOtpAttempts = 5;
+        private const int ResendCooldownSeconds = 60;
 
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly AppDbContext _context;
         private readonly IEmailService _emailService;
+        private readonly ISmsProxyService _smsProxyService;
         private readonly IConfiguration _config;
 
         public AuthController(
             UserManager<ApplicationUser> userManager,
             AppDbContext context,
             IEmailService emailService,
+            ISmsProxyService smsProxyService,
             IConfiguration config)
         {
             _userManager = userManager;
             _context = context;
             _emailService = emailService;
+            _smsProxyService = smsProxyService;
             _config = config;
         }
 
@@ -48,6 +53,22 @@ namespace ProductsApi.Controllers
             if (existingUser != null)
             {
                 return BadRequest(new { message = "البريد الإلكتروني مسجل مسبقاً." });
+            }
+
+            // تنظيف والتحقق من رقم الجوال (إن أُرسل)
+            string? fullPhoneNumber = null;
+            string? smsPhone = null;
+            string normalizedCountryCode = NormalizeCountryCode(dto.CountryCode);
+
+            if (!string.IsNullOrWhiteSpace(dto.PhoneNumber))
+            {
+                if (!TryValidateAndNormalizePhone(dto.PhoneNumber, normalizedCountryCode, out var localPhone, out var phoneError))
+                {
+                    return BadRequest(new { message = phoneError });
+                }
+
+                fullPhoneNumber = $"{normalizedCountryCode}{localPhone}";
+                smsPhone = normalizedCountryCode == "+967" ? localPhone : fullPhoneNumber;
             }
 
             var store = new Store
@@ -64,6 +85,7 @@ namespace ProductsApi.Controllers
             {
                 UserName = normalizedEmail,
                 Email = normalizedEmail,
+                PhoneNumber = fullPhoneNumber,
                 FullName = dto.FullName?.Trim() ?? string.Empty,
                 StoreId = store.Id,
                 IsActive = true,
@@ -86,7 +108,32 @@ namespace ProductsApi.Controllers
 
             await _userManager.AddToRoleAsync(user, "Owner");
 
-            var (code, emailSent) = await GenerateAndSendOtpAsync(normalizedEmail, PurposeVerifyAccount);
+            var code = await CreateOtpRecordAsync(normalizedEmail, PurposeVerifyAccount);
+
+            // قناة الإرسال الذكية: SMS عبر Firebase إذا وُجد رقم صالح وSmsProxy مفعّل، مع Fallback تلقائي إلى Gmail
+            if (smsPhone != null && _smsProxyService.IsEnabled)
+            {
+                var smsQueued = await _smsProxyService.QueueOtpSmsAsync(
+                    smsPhone,
+                    normalizedCountryCode,
+                    user.FullName,
+                    store.Name,
+                    code);
+
+                if (smsQueued)
+                {
+                    return Ok(new
+                    {
+                        message = "تم إنشاء الحساب بنجاح. تم إرسال رمز التأكيد عبر رسالة نصية SMS.",
+                        requiresVerification = true,
+                        email = normalizedEmail,
+                        phoneNumber = fullPhoneNumber,
+                        deliveryChannel = "sms"
+                    });
+                }
+            }
+
+            var emailSent = await _emailService.SendOtpEmailAsync(normalizedEmail, code, PurposeVerifyAccount);
 
             if (!emailSent)
             {
@@ -95,6 +142,8 @@ namespace ProductsApi.Controllers
                     message = "تم إنشاء الحساب. تم تسجيل رمز التحقق في السجل لوضع التجربة.",
                     requiresVerification = true,
                     email = normalizedEmail,
+                    phoneNumber = fullPhoneNumber,
+                    deliveryChannel = "email",
                     devOtp = code
                 });
             }
@@ -103,7 +152,9 @@ namespace ProductsApi.Controllers
             {
                 message = "تم إنشاء الحساب بنجاح. يرجى التحقق من بريدك الإلكتروني لإدخال رمز التأكيد.",
                 requiresVerification = true,
-                email = normalizedEmail
+                email = normalizedEmail,
+                phoneNumber = fullPhoneNumber,
+                deliveryChannel = "email"
             });
         }
 
@@ -165,7 +216,56 @@ namespace ProductsApi.Controllers
                 return BadRequest(new { message = "الحساب مؤكد بالفعل." });
             }
 
-            var (code, emailSent) = await GenerateAndSendOtpAsync(normalizedEmail, purpose);
+            // حماية Rate Limit: 60 ثانية بين كل إعادة إرسال لنفس المستخدم
+            var latestOtp = await _context.OtpCodes
+                .AsNoTracking()
+                .Where(o => o.Email == normalizedEmail && o.Purpose == purpose)
+                .OrderByDescending(o => o.CreatedAt)
+                .FirstOrDefaultAsync();
+
+            if (latestOtp != null)
+            {
+                var elapsedSeconds = (DateTime.UtcNow - latestOtp.CreatedAt).TotalSeconds;
+                if (elapsedSeconds < ResendCooldownSeconds)
+                {
+                    var remainingSeconds = (int)Math.Ceiling(ResendCooldownSeconds - elapsedSeconds);
+                    return StatusCode(StatusCodes.Status429TooManyRequests, new
+                    {
+                        message = $"يرجى الانتظار {remainingSeconds} ثانية قبل إعادة إرسال الرمز.",
+                        retryAfterSeconds = remainingSeconds
+                    });
+                }
+            }
+
+            var requestedChannel = dto.Channel?.Trim().ToLowerInvariant();
+            var forceEmail = purpose == PurposeResetPassword || requestedChannel == "email";
+
+            var code = await CreateOtpRecordAsync(normalizedEmail, purpose);
+
+            if (!forceEmail && !string.IsNullOrWhiteSpace(user.PhoneNumber) && _smsProxyService.IsEnabled)
+            {
+                var store = await _context.Stores.FindAsync(user.StoreId);
+                var (countryCode, smsPhone) = SplitStoredPhoneForSms(user.PhoneNumber);
+
+                var smsQueued = await _smsProxyService.QueueOtpSmsAsync(
+                    smsPhone,
+                    countryCode,
+                    user.FullName,
+                    store?.Name ?? "متجري",
+                    code);
+
+                if (smsQueued)
+                {
+                    return Ok(new
+                    {
+                        message = "تم إرسال رمز تحقق جديد عبر رسالة نصية SMS.",
+                        email = normalizedEmail,
+                        deliveryChannel = "sms"
+                    });
+                }
+            }
+
+            var emailSent = await _emailService.SendOtpEmailAsync(normalizedEmail, code, purpose);
 
             if (!emailSent)
             {
@@ -173,6 +273,7 @@ namespace ProductsApi.Controllers
                 {
                     message = "تم إنشاء رمز تحقق جديد (وضع التجربة بدون SMTP).",
                     email = normalizedEmail,
+                    deliveryChannel = "email",
                     devOtp = code
                 });
             }
@@ -180,7 +281,8 @@ namespace ProductsApi.Controllers
             return Ok(new
             {
                 message = "تم إرسال رمز تحقق جديد إلى بريدك الإلكتروني.",
-                email = normalizedEmail
+                email = normalizedEmail,
+                deliveryChannel = "email"
             });
         }
 
@@ -511,7 +613,7 @@ namespace ProductsApi.Controllers
             }
         }
 
-        private async Task<(string code, bool emailSent)> GenerateAndSendOtpAsync(string email, string purpose)
+        private async Task<string> CreateOtpRecordAsync(string email, string purpose)
         {
             var previousOtps = await _context.OtpCodes
                 .Where(o => o.Email == email && o.Purpose == purpose && !o.IsUsed)
@@ -538,8 +640,106 @@ namespace ProductsApi.Controllers
             _context.OtpCodes.Add(otp);
             await _context.SaveChangesAsync();
 
+            return code;
+        }
+
+        private async Task<(string code, bool emailSent)> GenerateAndSendOtpAsync(string email, string purpose)
+        {
+            var code = await CreateOtpRecordAsync(email, purpose);
             var emailSent = await _emailService.SendOtpEmailAsync(email, code, purpose);
             return (code, emailSent);
+        }
+
+        private static string NormalizeCountryCode(string? rawCountryCode)
+        {
+            if (string.IsNullOrWhiteSpace(rawCountryCode))
+                return "+967";
+
+            var converted = ConvertArabicDigitsToLatin(rawCountryCode.Trim());
+            var digits = Regex.Replace(converted, @"\D", string.Empty);
+            if (string.IsNullOrEmpty(digits))
+                return "+967";
+
+            return "+" + digits.TrimStart('0');
+        }
+
+        private static bool TryValidateAndNormalizePhone(
+            string rawPhone,
+            string normalizedCountryCode,
+            out string localPhone,
+            out string errorMessage)
+        {
+            localPhone = string.Empty;
+            errorMessage = string.Empty;
+
+            var converted = ConvertArabicDigitsToLatin(rawPhone.Trim());
+            var digits = Regex.Replace(converted, @"\D", string.Empty);
+
+            // إزالة 00 أو رمز الدولة إذا لصقه المستخدم داخل حقل الرقم المحلي
+            var countryDigits = normalizedCountryCode.TrimStart('+');
+            if (digits.StartsWith("00" + countryDigits, StringComparison.Ordinal))
+            {
+                digits = digits[(2 + countryDigits.Length)..];
+            }
+            else if (digits.StartsWith(countryDigits, StringComparison.Ordinal) && digits.Length > 9)
+            {
+                digits = digits[countryDigits.Length..];
+            }
+
+            // إزالة الصفر البادئ
+            digits = digits.TrimStart('0');
+
+            if (normalizedCountryCode == "+967")
+            {
+                if (!Regex.IsMatch(digits, @"^7[01378]\d{7}$"))
+                {
+                    errorMessage = "رقم الجوال اليمني غير صحيح. يجب أن يتكون من 9 أرقام ويبدأ بـ 77 أو 78 أو 71 أو 73 أو 70.";
+                    return false;
+                }
+            }
+            else
+            {
+                if (!Regex.IsMatch(digits, @"^\d{8,12}$"))
+                {
+                    errorMessage = "رقم الجوال الدولي غير صحيح. يجب أن يتكون من 8 إلى 12 رقماً.";
+                    return false;
+                }
+            }
+
+            localPhone = digits;
+            return true;
+        }
+
+        private static (string countryCode, string smsPhone) SplitStoredPhoneForSms(string storedPhone)
+        {
+            var cleaned = storedPhone.Trim();
+            if (cleaned.StartsWith("+967", StringComparison.Ordinal))
+            {
+                return ("+967", cleaned[4..]);
+            }
+
+            // للأرقام الدولية: نُرسل الرقم الدولي الكامل في حقل phone
+            var match = Regex.Match(cleaned, @"^(\+\d{1,3})");
+            var code = match.Success ? match.Groups[1].Value : "+967";
+            return (code, cleaned);
+        }
+
+        private static string ConvertArabicDigitsToLatin(string input)
+        {
+            if (string.IsNullOrEmpty(input))
+                return input;
+
+            var sb = new StringBuilder(input.Length);
+            foreach (var ch in input)
+            {
+                if (ch is >= '٠' and <= '٩')
+                    sb.Append((char)('0' + (ch - '٠')));
+                else if (ch is >= '۰' and <= '۹')
+                    sb.Append((char)('0' + (ch - '۰')));
+                else
+                    sb.Append(ch);
+            }
+            return sb.ToString();
         }
 
         private async Task<string?> ValidateOtpAsync(string email, string code, string purpose, bool markAsUsed)

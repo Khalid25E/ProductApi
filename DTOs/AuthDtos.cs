@@ -15,6 +15,10 @@ namespace ProductsApi.DTOs
         public string StoreName { get; set; } = "متجري";
 
         public string Currency { get; set; } = "ر.ي";
+
+        public string CountryCode { get; set; } = "+967";
+
+        public string? PhoneNumber { get; set; }
     }
 
     public class VerifyOtpDto
@@ -33,6 +37,8 @@ namespace ProductsApi.DTOs
 
         [Required]
         public string Purpose { get; set; } = "VerifyAccount"; // "VerifyAccount" or "ResetPassword"
+
+        public string? Channel { get; set; } // "sms" or "email"
     }
 
     public class LoginDto
